@@ -62,7 +62,7 @@ def _extract_turn_id(payload: dict) -> str:
         val = payload.get(key)
         if isinstance(val, str) and val.strip():
             return _short_hash(val.strip())
-    return _short_hash(f"t:{int(time.time() * 10)}")
+    return ""
 
 
 def map_event(provider: str, event: str, payload: dict):

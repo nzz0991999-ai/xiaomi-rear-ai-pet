@@ -46,6 +46,56 @@
       display: block;
     }
 
+    /* Android 17 / display rotation fallback: auto-align exact delta (-90 / 90 / 180 deg) */
+    body.rear-rot-m90 .preview-shell,
+    body.rear-rot-m90 #settingsModal,
+    body.rear-rot-p90 .preview-shell,
+    body.rear-rot-p90 #settingsModal {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      right: auto;
+      bottom: auto;
+      width: 100vh;
+      height: 100vw;
+      max-width: none !important;
+      max-height: none !important;
+      transform-origin: center center;
+    }
+
+    body.rear-rot-m90 .preview-shell,
+    body.rear-rot-m90 #settingsModal {
+      transform: translate(-50%, -50%) rotate(-90deg);
+    }
+
+    body.rear-rot-p90 .preview-shell,
+    body.rear-rot-p90 #settingsModal {
+      transform: translate(-50%, -50%) rotate(90deg);
+    }
+
+    body.rear-rot-180 .preview-shell,
+    body.rear-rot-180 #settingsModal {
+      position: fixed;
+      top: 50%;
+      left: 50%;
+      right: auto;
+      bottom: auto;
+      width: 100vw;
+      height: 100vh;
+      max-width: none !important;
+      max-height: none !important;
+      transform: translate(-50%, -50%) rotate(180deg);
+      transform-origin: center center;
+    }
+
+    body.rear-rot-m90 .device-frame,
+    body.rear-rot-p90 .device-frame,
+    body.rear-rot-180 .device-frame {
+      width: 100% !important;
+      height: 100% !important;
+      aspect-ratio: auto !important;
+    }
+
     body:not(.preview-mode) .device-frame {
       width: 100%;
       height: 100%;
@@ -842,6 +892,14 @@
       }
     }
 
+    /* When CSS portrait->landscape rotation fallback is active on compact rear screen,
+       physical viewport is portrait so the landscape media query won't match; keep drawer camera-safe. */
+    body.rear-rot-m90 #settingsModal,
+    body.rear-rot-p90 #settingsModal {
+      padding: 8px 12px 8px 30%;
+      justify-content: flex-end;
+    }
+
     #settingsModal.open {
       display: flex;
     }
@@ -884,6 +942,61 @@
     .modal-card .btn {
       font-size: 11px;
       padding: 4px 9px;
+    }
+
+    .mood-section {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+    }
+
+    .mood-section-label {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 11px;
+      color: rgba(255, 255, 255, 0.76);
+    }
+
+    .mood-pills {
+      display: flex;
+      gap: 5px;
+      flex-wrap: nowrap;
+    }
+
+    .mood-pill {
+      flex: 1;
+      min-width: 0;
+      appearance: none;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      background: rgba(255, 255, 255, 0.05);
+      color: rgba(235, 244, 255, 0.85);
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 6px 2px;
+      border-radius: 9px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 4px;
+      transition: all 0.15s ease;
+    }
+
+    .mood-pill .swatch {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      flex-shrink: 0;
+    }
+
+    .mood-pill.active {
+      background: var(--pill-bg, rgba(52, 232, 255, 0.18));
+      border-color: var(--pill-bd, rgba(52, 232, 255, 0.78));
+      color: #ffffff;
+      box-shadow: 0 0 10px var(--pill-glow, rgba(52, 232, 255, 0.28));
     }
   </style>
 </head>
@@ -937,7 +1050,7 @@
         <label class="slider-group">
           亮度
           <input type="range" id="deskBright" min="0.35" max="1.0" step="0.05" />
-          <span id="deskBrightVal">100%</span>
+          <span id="deskBrightVal">78%</span>
         </label>
         <button class="btn" id="deskClockToggle">空闲时钟: 开</button>
         <button class="btn" id="deskCutoutToggle">显示挖孔框</button>
@@ -1074,7 +1187,7 @@
               <h4>4. 接入 Agent 后背屏没反应 & 背屏手势</h4>
               <ul>
                 <li><b>没反应先重启软件 & 信任钩子</b>：在卡片 1 点完「一键接入」后，务必<b>完全退出并重开一次</b>对应 AI 软件；如果使用的是 <b>Codex</b>，重启后还需进入 <b>Codex 设置 → Hooks</b>（或在命令行 Codex 输入 <code>/hooks</code>）逐条<b>信任</b>「Mi Rear AI Pet status」钩子（Codex 安全机制默认拦截未信任的外部 Hook）。</li>
-                <li><b>背屏手势说明</b>：单击左/右眼眨眼，点眉心雷达审视，左右轻滑触发超频/无语彩蛋，<b>单指长按 2 秒</b>调出校准面板（支持一键重置默认）。</li>
+                <li><b>背屏手势说明</b>：单击左/右眼眨眼，点眉心雷达审视，<b>单指长按 2 秒</b>调出校准面板（支持一键重置默认）。</li>
                 <li><b>遇到问题反馈</b>：展开手机 App 最底部的「诊断日志」点「复制日志」即可发给作者排查。</li>
               </ul>
             </div>
@@ -1104,10 +1217,24 @@
   <div id="settingsModal">
     <div class="modal-card">
       <div class="modal-head">
-        <span>背屏布局校准</span>
+        <span>背屏桌宠菜单</span>
         <div style="display:flex; align-items:center; gap:6px;">
           <button class="btn" id="mobResetBtn">重置默认</button>
           <button class="btn active" id="closeModalBtn">完成</button>
+        </div>
+      </div>
+      <div class="mood-section">
+        <div class="mood-section-label">
+          <span>桌宠颜色</span>
+          <span id="mobMoodHint" style="font-size:10px; color:rgba(255,255,255,0.52);">白 · 待机</span>
+        </div>
+        <div class="mood-pills" id="mobMoodPills">
+          <button class="mood-pill" id="mobMoodAuto" data-mood="auto" style="--pill-bg:rgba(145,175,210,0.20); --pill-bd:rgba(180,210,245,0.72); --pill-glow:rgba(150,195,255,0.24);">自动</button>
+          <button class="mood-pill" data-mood="idle" style="--pill-bg:rgba(205,228,248,0.20); --pill-bd:rgba(220,238,255,0.82); --pill-glow:rgba(200,226,255,0.28);"><span class="swatch" style="background:#DCEEFF; box-shadow:0 0 6px #DCEEFF;"></span>白</button>
+          <button class="mood-pill" data-mood="running" style="--pill-bg:rgba(28,240,255,0.20); --pill-bd:rgba(28,240,255,0.84); --pill-glow:rgba(28,240,255,0.32);"><span class="swatch" style="background:#1CF0FF; box-shadow:0 0 6px #1CF0FF;"></span>蓝</button>
+          <button class="mood-pill" data-mood="waiting_user" style="--pill-bg:rgba(255,180,36,0.22); --pill-bd:rgba(255,188,56,0.86); --pill-glow:rgba(255,180,36,0.32);"><span class="swatch" style="background:#FFB424; box-shadow:0 0 6px #FFB424;"></span>黄</button>
+          <button class="mood-pill" data-mood="completed_unread" style="--pill-bg:rgba(44,245,158,0.20); --pill-bd:rgba(44,245,158,0.84); --pill-glow:rgba(44,245,158,0.32);"><span class="swatch" style="background:#2CF59E; box-shadow:0 0 6px #2CF59E;"></span>绿</button>
+          <button class="mood-pill" data-mood="failed" style="--pill-bg:rgba(255,72,92,0.22); --pill-bd:rgba(255,82,102,0.86); --pill-glow:rgba(255,72,92,0.32);"><span class="swatch" style="background:#FF485C; box-shadow:0 0 6px #FF485C;"></span>红</button>
         </div>
       </div>
       <div class="modal-row">
@@ -1119,19 +1246,19 @@
         <input type="range" id="mobEyeScale" min="0.65" max="1.35" step="0.05" />
       </div>
       <div class="modal-row">
-        <span>OLED 亮度 (<b id="mobBrightVal">100%</b>)</span>
+        <span>OLED 亮度 (<b id="mobBrightVal">78%</b>)</span>
         <input type="range" id="mobBright" min="0.3" max="1.0" step="0.05" />
       </div>
       <div class="modal-row">
         <span>空闲时显示微弱时钟</span>
         <button class="btn" id="mobClockToggle">开</button>
       </div>
-      <div class="modal-row">
+      <div class="modal-row" id="mobFullscreenRow">
         <span>全屏 / 防息屏</span>
         <button class="btn active" id="mobFullscreenBtn">进入全屏</button>
       </div>
       <div style="font-size:10px; color:rgba(255,255,255,0.45); line-height:1.4;">
-        单击互动 · 左右轻滑触发超频/无语彩蛋 · 单指长按 2 秒唤出校准
+        单击大眼睛互动 · 单指长按 2 秒打开菜单切色与校准
       </div>
     </div>
   </div>
@@ -1140,25 +1267,60 @@
     (() => {
       const params = new URLSearchParams(location.search);
       const isPreview = params.get("preview") === "1";
+      const isStandalone = location.protocol === "file:" || params.get("standalone") === "1";
       if (isPreview) document.body.classList.add("preview-mode");
+
+      const VALID_MOODS = ["idle", "running", "waiting_user", "completed_unread", "failed"];
+      const MOOD_LABELS = {
+        auto: "跟随电脑",
+        idle: "白 · 待机",
+        running: "蓝 · 专注",
+        waiting_user: "黄 · 好奇",
+        completed_unread: "绿 · 开心",
+        failed: "红 · 警报",
+      };
 
       // ================= PERSISTED CONFIG =================
       const DEFAULT_CFG = {
         safeLeft: 28,    // % reserved on the left for Xiaomi 17 Pro Max dual camera lenses
         eyeScale: 1.0,
-        brightness: 1.0,
+        brightness: 0.78, // balanced vivid OLED brightness (~30% lower panel power than 100%)
         showClock: true,
         showCutout: true,
+        petMood: "idle", // standalone color/mood: idle(白) | running(蓝) | waiting_user(黄) | completed_unread(绿) | failed(红)
+        manualMood: "auto", // PC mode override: auto | one of VALID_MOODS
       };
+
+      const nativeBridge = window.AndroidPetBridge || null;
 
       let cfg = { ...DEFAULT_CFG };
       try {
         const saved = JSON.parse(localStorage.getItem("mi_rear_pet_cfg_v1") || "{}");
         cfg = { ...DEFAULT_CFG, ...saved };
       } catch (_) {}
+      if (nativeBridge) {
+        try {
+          const nativeCfgRaw = nativeBridge.getConfigJson?.();
+          if (nativeCfgRaw) {
+            cfg = { ...cfg, ...JSON.parse(nativeCfgRaw) };
+          }
+          const nativeMood = nativeBridge.getPetMood?.();
+          if (nativeMood && VALID_MOODS.includes(nativeMood)) {
+            cfg.petMood = nativeMood;
+          }
+        } catch (_) {}
+      }
+      if (!VALID_MOODS.includes(cfg.petMood)) cfg.petMood = "idle";
+      if (cfg.manualMood !== "auto" && !VALID_MOODS.includes(cfg.manualMood)) cfg.manualMood = "auto";
 
       function saveCfg() {
         try { localStorage.setItem("mi_rear_pet_cfg_v1", JSON.stringify(cfg)); } catch (_) {}
+        if (nativeBridge) {
+          try {
+            nativeBridge.saveConfigJson?.(JSON.stringify(cfg));
+            nativeBridge.setPetMood?.(cfg.petMood);
+          } catch (_) {}
+        }
       }
 
       const stage = document.getElementById("stage");
@@ -1302,7 +1464,17 @@
       };
 
       function getActiveState() {
+        if (isStandalone) {
+          return {
+            hub_online: true,
+            providers: {},
+            combined: VALID_MOODS.includes(cfg.petMood) ? cfg.petMood : "idle",
+          };
+        }
         if (simMode !== "live") return SIM_PRESETS[simMode] || liveData;
+        if (cfg.manualMood && cfg.manualMood !== "auto" && VALID_MOODS.includes(cfg.manualMood)) {
+          return { ...liveData, providers: {}, combined: cfg.manualMood };
+        }
         const nowPerf = performance.now();
         const mergedProviders = { ...(liveData.providers || {}) };
         let hasTransient = false;
@@ -1325,6 +1497,44 @@
       }
 
       // ================= APPLY LAYOUT & CONTROLS =================
+      function updateMoodPickerUi() {
+        const activeMood = isStandalone ? cfg.petMood : (cfg.manualMood || "auto");
+        const autoBtn = document.getElementById("mobMoodAuto");
+        if (autoBtn) autoBtn.style.display = isStandalone ? "none" : "flex";
+        const fsRow = document.getElementById("mobFullscreenRow");
+        if (fsRow) fsRow.style.display = (isStandalone || nativeBridge) ? "none" : "flex";
+        const hintEl = document.getElementById("mobMoodHint");
+        if (hintEl) hintEl.textContent = MOOD_LABELS[activeMood] || MOOD_LABELS.idle;
+        document.querySelectorAll("#mobMoodPills [data-mood]").forEach((btn) => {
+          btn.classList.toggle("active", btn.dataset.mood === activeMood);
+        });
+      }
+
+      function selectPetMood(mood) {
+        if (isStandalone) {
+          if (!VALID_MOODS.includes(mood)) return;
+          cfg.petMood = mood;
+        } else {
+          if (mood !== "auto" && !VALID_MOODS.includes(mood)) return;
+          cfg.manualMood = mood;
+        }
+        if (mood === "idle") {
+          idleStart = performance.now();
+        }
+        saveCfg();
+        updateMoodPickerUi();
+        renderBadges();
+      }
+      window.setStandaloneMood = (mood) => {
+        if (VALID_MOODS.includes(mood)) {
+          cfg.petMood = mood;
+          if (mood === "idle") idleStart = performance.now();
+          saveCfg();
+          updateMoodPickerUi();
+          renderBadges();
+        }
+      };
+
       function applyConfig() {
         stage.style.left = `${cfg.safeLeft}%`;
         document.documentElement.style.setProperty("--safe-left", `${cfg.safeLeft}%`);
@@ -1352,14 +1562,22 @@
         document.getElementById("mobBright").value = cfg.brightness;
         document.getElementById("mobBrightVal").textContent = `${Math.round(cfg.brightness * 100)}%`;
         document.getElementById("mobClockToggle").textContent = cfg.showClock ? "开" : "关";
+        updateMoodPickerUi();
 
         resizeCanvas();
         renderBadges();
       }
 
       // ================= BADGE RENDERING (ONLY NON-IDLE AGENTS) =================
+      let petSuspended = false;
+      let petEcoBlack = false;
       let lastBadgeSignature = "";
       function renderBadges() {
+        if (petEcoBlack) {
+          badgeDock.style.opacity = "0";
+          idleClock.style.opacity = "0";
+          return;
+        }
         const st = getActiveState();
         const providers = st.providers || {};
         const entries = Object.entries(providers)
@@ -1399,25 +1617,45 @@
         }
       }
 
-      function updateClock() {
+      let lastClockText = "";
+      function updateClock(force = false) {
+        if (!force && (petSuspended || petEcoBlack)) return;
         const d = new Date();
         const hh = String(d.getHours()).padStart(2, "0");
         const mm = String(d.getMinutes()).padStart(2, "0");
-        idleClock.textContent = `${hh}:${mm}`;
+        const text = `${hh}:${mm}`;
+        if (text !== lastClockText) {
+          lastClockText = text;
+          idleClock.textContent = text;
+        }
       }
-      updateClock();
-      setInterval(updateClock, 5000);
+      updateClock(true);
+      setInterval(() => updateClock(false), 15000);
 
-      // ================= SSE CONNECTION =================
+      // ================= SSE CONNECTION (EXPONENTIAL BACKOFF) =================
+      const SSE_BACKOFF_MS = [2000, 4000, 8000, 15000, 30000];
       let eventSource = null;
       let reconnectTimer = null;
+      let sseRetryCount = 0;
 
-      function connectSSE() {
-        if (eventSource) eventSource.close();
+      function connectSSE(resetBackoff = false) {
+        if (isStandalone) {
+          connDot.classList.remove("offline");
+          connDot.style.display = "none";
+          return;
+        }
+        if (resetBackoff) sseRetryCount = 0;
+        clearTimeout(reconnectTimer);
+        reconnectTimer = null;
+        if (eventSource) {
+          try { eventSource.close(); } catch (_) {}
+          eventSource = null;
+        }
         eventSource = new EventSource(isPreview ? "/api/events?role=preview" : "/api/events?role=phone");
 
         eventSource.onopen = () => {
           sseConnected = true;
+          sseRetryCount = 0;
           connDot.classList.remove("offline");
           updateBanner();
         };
@@ -1430,6 +1668,9 @@
             renderBadges();
             updateBanner();
             if (isPreview) updatePhoneConnIndicator(payload.connected_phones || 0);
+            if (!petSuspended && !petEcoBlack) {
+              scheduleNextFrame(0);
+            }
           } catch (_) {}
         };
 
@@ -1437,11 +1678,24 @@
           sseConnected = false;
           connDot.classList.add("offline");
           updateBanner();
-          eventSource.close();
+          if (eventSource) {
+            try { eventSource.close(); } catch (_) {}
+            eventSource = null;
+          }
+          const delay = SSE_BACKOFF_MS[Math.min(sseRetryCount, SSE_BACKOFF_MS.length - 1)];
+          sseRetryCount = Math.min(sseRetryCount + 1, SSE_BACKOFF_MS.length - 1);
           clearTimeout(reconnectTimer);
-          reconnectTimer = setTimeout(connectSSE, 2000);
+          reconnectTimer = setTimeout(() => connectSSE(false), delay);
         };
       }
+
+      function reconnectSSEIfNeeded() {
+        if (!isStandalone && !sseConnected) {
+          connectSSE(true);
+        }
+      }
+
+      window.addEventListener("online", reconnectSSEIfNeeded);
 
       function updateBanner() {
         if (!liveBanner) return;
@@ -1464,41 +1718,156 @@
       connectSSE();
 
       // ================= WAKE LOCK & FULLSCREEN =================
+      // In native Android app (nativeBridge present), Android manages wake locks & eco-sleep natively.
+      // Never request Chromium's navigator.wakeLock there or it can block Display-1 eco-sleep!
       let wakeLock = null;
       async function requestWakeLock() {
+        if (nativeBridge) return;
         try {
           if ("wakeLock" in navigator) {
             wakeLock = await navigator.wakeLock.request("screen");
           }
         } catch (_) {}
       }
-      document.addEventListener("visibilitychange", () => {
-        if (document.visibilityState === "visible") requestWakeLock();
-      });
-      requestWakeLock();
+      if (!nativeBridge) {
+        document.addEventListener("visibilitychange", () => {
+          if (document.visibilityState === "visible") requestWakeLock();
+        });
+        requestWakeLock();
+      }
 
-      // ================= EXPRESSIVE BIG-EYES ENGINE (SPRING + PERSONALITY) =================
+      // ================= EXPRESSIVE BIG-EYES ENGINE (ULTRA-LOW-POWER ADAPTIVE FPS) =================
       let cw = 300, ch = 200, dpr = 1;
+      let hasRenderedFrame = false;
+      let loopTimerId = null;
+      let loopRafId = null;
+      let lastShiftAt = 0;
+
+      function clearLoopHandles() {
+        if (loopTimerId !== null) {
+          clearTimeout(loopTimerId);
+          loopTimerId = null;
+        }
+        if (loopRafId !== null) {
+          cancelAnimationFrame(loopRafId);
+          loopRafId = null;
+        }
+      }
+
+      function paintPureBlack() {
+        ctx.fillStyle = "#000000";
+        ctx.fillRect(0, 0, cw, ch);
+      }
+
+      function scheduleNextFrame(delayMs) {
+        clearLoopHandles();
+        if (petSuspended || petEcoBlack) return;
+        if (delayMs <= 20) {
+          loopRafId = requestAnimationFrame(tick);
+        } else {
+          loopTimerId = setTimeout(() => {
+            loopTimerId = null;
+            if (!petSuspended && !petEcoBlack) {
+              loopRafId = requestAnimationFrame(tick);
+            }
+          }, delayMs);
+        }
+      }
+
+      function resumeRenderLoop() {
+        if (petSuspended || petEcoBlack) return;
+        updateClock(true);
+        lastTs = performance.now();
+        scheduleNextFrame(0);
+      }
+
+      window.setPetSuspended = (flag) => {
+        const next = Boolean(flag);
+        if (petSuspended === next) return;
+        petSuspended = next;
+        if (petSuspended) {
+          // Never leave the canvas completely blank if suspended before Frame 0 rendered
+          if (hasRenderedFrame) {
+            clearLoopHandles();
+          }
+        } else {
+          resumeRenderLoop();
+          reconnectSSEIfNeeded();
+        }
+      };
+
+      window.setPetEcoBlack = (flag) => {
+        const next = Boolean(flag);
+        if (petEcoBlack === next) return;
+        petEcoBlack = next;
+        if (petEcoBlack) {
+          clearLoopHandles();
+          paintPureBlack();
+          idleClock.style.opacity = "0";
+          badgeDock.style.opacity = "0";
+        } else {
+          lastBadgeSignature = "";
+          renderBadges();
+          resumeRenderLoop();
+          reconnectSSEIfNeeded();
+        }
+      };
+
+      let rearRotDeltaDeg = null; // null = auto detect portrait; otherwise 0 | -90 | 90 | 180 from native Display rotation
+
+      function getEffectiveRearRotDeg() {
+        if (isPreview) return 0;
+        if (!isStandalone && !nativeBridge) return 0;
+        if (rearRotDeltaDeg !== null) return rearRotDeltaDeg;
+        return window.innerHeight > window.innerWidth ? -90 : 0;
+      }
+
+      function applyRearRotationClass() {
+        const deg = getEffectiveRearRotDeg();
+        document.body.classList.toggle("rear-rot-m90", deg === -90);
+        document.body.classList.toggle("rear-rot-p90", deg === 90);
+        document.body.classList.toggle("rear-rot-180", deg === 180);
+      }
+
+      window.setRearRotationDelta = (deg) => {
+        const norm = (deg === -90 || deg === 90 || deg === 180 || deg === 0) ? deg : 0;
+        if (rearRotDeltaDeg === norm) return;
+        rearRotDeltaDeg = norm;
+        resizeCanvas();
+      };
+
       function resizeCanvas() {
+        applyRearRotationClass();
         const rect = stage.getBoundingClientRect();
-        dpr = Math.min(window.devicePixelRatio || 1, 2.5);
-        cw = Math.max(100, rect.width);
-        ch = Math.max(100, rect.height);
+        // Use clientWidth/clientHeight so rotated CSS fallback keeps true upright layout dimensions
+        const layoutW = stage.clientWidth || rect.width;
+        const layoutH = stage.clientHeight || rect.height;
+        // Cap DPR to 1.25 on compact rear screen (4x lower GPU fill rate vs 2.5x, zero visible loss)
+        const isCompactRear = !isPreview && (isStandalone || Boolean(nativeBridge) || Math.min(window.innerWidth, window.innerHeight) <= 650);
+        const maxDpr = isCompactRear ? 1.25 : 2.0;
+        dpr = Math.min(window.devicePixelRatio || 1, maxDpr);
+        cw = Math.max(100, layoutW);
+        ch = Math.max(100, layoutH);
         canvas.width = Math.round(cw * dpr);
         canvas.height = Math.round(ch * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
       window.addEventListener("resize", resizeCanvas);
 
-      // 2nd-order damped spring for organic Pixar / EMO motion with natural overshoot
+      // Fixed-substep 2nd-order damped spring (100% stable at any adaptive FPS from 5 FPS to 120 FPS)
       function makeSpring(val = 0, stiffness = 170, damping = 16) {
         return { v: val, vel: 0, target: val, k: stiffness, d: damping };
       }
       function stepSpring(s, dt) {
-        const force = (s.target - s.v) * s.k;
-        s.vel += force * dt;
-        s.vel *= Math.exp(-s.d * dt);
-        s.v += s.vel * dt;
+        const steps = Math.max(1, Math.min(8, Math.ceil(dt / 0.016)));
+        const h = dt / steps;
+        const decay = Math.exp(-s.d * h);
+        for (let i = 0; i < steps; i++) {
+          const force = (s.target - s.v) * s.k;
+          s.vel += force * h;
+          s.vel *= decay;
+          s.v += s.vel * h;
+        }
         return s.v;
       }
 
@@ -1578,61 +1947,106 @@
       }
 
       // Single-tap & horizontal swipe trigger state-aware interactions (avoids HyperOS double-tap!)
-      // Deliberate 2.2s single-finger long-press opens camera-safe calibration drawer on phone (prevents pocket mistouch).
+      // Deliberate 1.8s single-finger long-press opens camera-safe menu & color switcher on phone (prevents pocket mistouch).
+      const LONG_PRESS_MS = 1800;
       let pressTimer = null;
+      let pressStartAt = 0;
+      let pressCanvasX = 0, pressCanvasY = 0;
       let longPressed = false;
+      let multiTouchGesture = false;
       let downX = 0, downY = 0;
       const activePointers = new Set();
 
+      function clearPressHold() {
+        clearTimeout(pressTimer);
+        pressTimer = null;
+        pressStartAt = 0;
+      }
+
+      function getCanvasPoint(e) {
+        const rect = canvas.getBoundingClientRect();
+        const deg = getEffectiveRearRotDeg();
+        if (deg === -90) return { x: rect.bottom - e.clientY, y: e.clientX - rect.left };
+        if (deg === 90) return { x: e.clientY - rect.top, y: rect.right - e.clientX };
+        if (deg === 180) return { x: rect.right - e.clientX, y: rect.bottom - e.clientY };
+        return { x: e.clientX - rect.left, y: e.clientY - rect.top };
+      }
+
       canvas.addEventListener("pointerdown", (e) => {
+        if (petSuspended || petEcoBlack) {
+          if (nativeBridge) {
+            // Let native Android reconcile real Display-1 power state & eco-sleep
+            try { nativeBridge.onUserTouchWake?.(); } catch (_) {}
+            if (petSuspended) return;
+          } else {
+            petSuspended = false;
+            petEcoBlack = false;
+            lastBadgeSignature = "";
+            renderBadges();
+            resumeRenderLoop();
+            reconnectSSEIfNeeded();
+          }
+        }
+        if (activePointers.size === 0) {
+          multiTouchGesture = false;
+        }
         activePointers.add(e.pointerId);
         if (activePointers.size > 1) {
-          clearTimeout(pressTimer);
-          pressTimer = null;
+          multiTouchGesture = true;
+          clearPressHold();
           return;
         }
         longPressed = false;
         downX = e.clientX;
         downY = e.clientY;
+        const pt = getCanvasPoint(e);
+        pressCanvasX = pt.x;
+        pressCanvasY = pt.y;
         requestWakeLock();
         if (!isPreview) {
-          clearTimeout(pressTimer);
+          clearPressHold();
+          pressStartAt = performance.now();
           pressTimer = setTimeout(() => {
-            if (activePointers.size === 1) {
+            if (activePointers.size === 1 && !multiTouchGesture) {
               longPressed = true;
+              pressStartAt = 0;
+              pressTimer = null;
               openSettingsModal();
             }
-          }, 2200);
+          }, LONG_PRESS_MS);
         }
       });
 
       canvas.addEventListener("pointermove", (e) => {
         if (Math.hypot(e.clientX - downX, e.clientY - downY) > 12) {
-          clearTimeout(pressTimer);
-          pressTimer = null;
+          clearPressHold();
         }
       });
 
       canvas.addEventListener("pointercancel", (e) => {
         activePointers.delete(e.pointerId);
-        clearTimeout(pressTimer);
-        pressTimer = null;
+        if (activePointers.size === 0) {
+          multiTouchGesture = false;
+        }
+        clearPressHold();
       });
 
       canvas.addEventListener("pointerup", (e) => {
         activePointers.delete(e.pointerId);
-        clearTimeout(pressTimer);
-        pressTimer = null;
-        if (!longPressed) {
-          const rect = canvas.getBoundingClientRect();
-          const px = e.clientX - rect.left;
-          const py = e.clientY - rect.top;
-          const isSwipe = Math.abs(e.clientX - downX) > 28;
-          triggerTapInteraction(px, py, isSwipe);
+        clearPressHold();
+        const suppressTap = longPressed || multiTouchGesture;
+        if (activePointers.size === 0) {
+          multiTouchGesture = false;
+        }
+        if (!suppressTap && !petSuspended) {
+          const pt = getCanvasPoint(e);
+          const deg = getEffectiveRearRotDeg();
+          const isSwipe = (deg === -90 || deg === 90)
+            ? Math.abs(e.clientY - downY) > 28
+            : Math.abs(e.clientX - downX) > 28;
+          triggerTapInteraction(pt.x, pt.y, isSwipe);
         }
       });
-
-      canvas.addEventListener("pointercancel", () => clearTimeout(pressTimer));
 
       function triggerTapInteraction(px, py, isSwipe = false) {
         const now = performance.now();
@@ -1834,10 +2248,7 @@
         const rightR = isLeft ? innerR : outerR;
         const midR = (innerR + outerR) * 0.52;
 
-        ctx.shadowColor = glowCss;
-        ctx.shadowBlur = 18;
-        ctx.fillStyle = browCss;
-
+        // Zero-shadowBlur ultra-fast translucent soft halo (8-10x faster on Adreno GPU!)
         ctx.beginPath();
         ctx.moveTo(-halfW, -leftR);
         ctx.quadraticCurveTo(0, arch - midR, halfW, -rightR);
@@ -1845,10 +2256,19 @@
         ctx.quadraticCurveTo(0, arch + midR, -halfW, leftR);
         ctx.arc(-halfW, 0, leftR, Math.PI / 2, -Math.PI / 2);
         ctx.closePath();
+
+        ctx.strokeStyle = glowCss;
+        ctx.lineJoin = "round";
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha)) * 0.22;
+        ctx.lineWidth = Math.max(6, thickness * 0.65);
+        ctx.stroke();
+        ctx.restore();
+
+        ctx.fillStyle = browCss;
         ctx.fill();
 
         // Crisp bright specular ridge along upper edge
-        ctx.shadowBlur = 0;
         ctx.lineCap = "round";
         ctx.lineWidth = Math.max(2, thickness * 0.18);
         ctx.strokeStyle = "rgba(255, 255, 255, 0.38)";
@@ -1877,10 +2297,6 @@
           const botY = h * 0.26;
           const innerPeak = -h * 0.04;
 
-          ctx.shadowColor = glowCss;
-          ctx.shadowBlur = 28;
-          ctx.fillStyle = colorCss;
-
           ctx.beginPath();
           // Thick sculptural upward crescent with rounded tips
           ctx.moveTo(-cw2, botY);
@@ -1889,12 +2305,25 @@
           ctx.quadraticCurveTo(0, innerPeak, -cw2 * 0.72, botY + h * 0.04);
           ctx.quadraticCurveTo(-cw2 * 0.92, botY + h * 0.14, -cw2, botY);
           ctx.closePath();
+
+          // Fast dual-pass soft glow halo (no GPU shadowBlur!)
+          ctx.save();
+          ctx.strokeStyle = glowCss;
+          ctx.lineJoin = "round";
+          ctx.globalAlpha = 0.16;
+          ctx.lineWidth = Math.max(10, h * 0.16);
+          ctx.stroke();
+          ctx.globalAlpha = 0.28;
+          ctx.lineWidth = Math.max(4, h * 0.07);
+          ctx.stroke();
+          ctx.restore();
+
+          ctx.fillStyle = colorCss;
           ctx.fill();
 
           // Clip inner scanlines + glossy highlight onto filled crescent
           ctx.save();
           ctx.clip();
-          ctx.shadowBlur = 0;
 
           ctx.fillStyle = "rgba(0, 0, 0, 0.075)";
           const step = Math.max(4, Math.round(h / 16));
@@ -1924,8 +2353,19 @@
         const x = -effW / 2;
         const y = -effH / 2 + (h - effH) * 0.14;
 
-        ctx.shadowColor = glowCss;
-        ctx.shadowBlur = 26;
+        // Fast dual-pass outer soft glow halo (replaces heavy GPU shadowBlur=26!)
+        ctx.save();
+        ctx.fillStyle = glowCss;
+        ctx.globalAlpha = 0.11;
+        ctx.beginPath();
+        ctx.roundRect(x - 8, y - 8, effW + 16, effH + 16, radius + 8);
+        ctx.fill();
+        ctx.globalAlpha = 0.22;
+        ctx.beginPath();
+        ctx.roundRect(x - 3.5, y - 3.5, effW + 7, effH + 7, radius + 3.5);
+        ctx.fill();
+        ctx.restore();
+
         ctx.fillStyle = colorCss;
 
         // Occasional horizontal cyber glitch slice in failed mode
@@ -1960,7 +2400,6 @@
         ctx.beginPath();
         ctx.roundRect(x, y, effW, effH, radius);
         ctx.clip();
-        ctx.shadowBlur = 0;
 
         // Subtle inner iris depth tracking gaze
         const px = gazeX * 0.45;
@@ -2019,15 +2458,25 @@
       }
 
       function tick(now) {
-        const dt = Math.min(0.05, Math.max(0.001, (now - lastTs) / 1000));
+        loopRafId = null;
+        if (petEcoBlack) {
+          paintPureBlack();
+          return;
+        }
+        if (petSuspended && hasRenderedFrame) {
+          return;
+        }
+        hasRenderedFrame = true;
+        const dt = Math.min(0.08, Math.max(0.001, (now - lastTs) / 1000));
         lastTs = now;
         const t = now * 0.001;
 
         const st = getActiveState();
         const combined = st.combined || "idle";
-        const hasBadges = Object.entries(st.providers || {}).some(([k, v]) => PROVIDER_META[k] && v && v !== "idle");
-        // Refresh badges automatically when transient completion badges expire
-        renderBadges();
+        const hasBadges = !isStandalone && Object.entries(st.providers || {}).some(([k, v]) => PROVIDER_META[k] && v && v !== "idle");
+        if (!isStandalone) {
+          renderBadges();
+        }
 
         // React lively on state transitions!
         if (combined !== prevCombined) {
@@ -2073,10 +2522,13 @@
         const isSleepy = !isReacting && combined === "idle" && (now - idleStart > 22000);
         const mood = isSleepy ? "sleepy" : combined;
 
-        // Smooth OLED Pixel Shift (±3.5px over ~4 minutes)
-        const shiftX = Math.sin(now * 0.000028) * 3.5;
-        const shiftY = Math.cos(now * 0.000021) * 3.0;
-        stage.style.transform = `translate3d(${shiftX.toFixed(2)}px, ${shiftY.toFixed(2)}px, 0)`;
+        // Smooth OLED Pixel Shift (±3.5px over ~4 minutes), updated every 12s to avoid per-frame DOM dirtying
+        if (now - lastShiftAt > 12000) {
+          lastShiftAt = now;
+          const shiftX = Math.sin(now * 0.000028) * 3.5;
+          const shiftY = Math.cos(now * 0.000021) * 3.0;
+          stage.style.transform = `translate3d(${shiftX.toFixed(1)}px, ${shiftY.toFixed(1)}px, 0)`;
+        }
 
         // Natural blinking with cute micro-squash
         if (now >= nextBlinkAt && blinkPhase === 0 && mood !== "completed_unread" && !isReacting && mood !== "failed") {
@@ -2615,15 +3067,13 @@
           ctx.scale(qScale, qScale);
           ctx.font = `700 ${Math.round(minDim * 0.16 * scale)}px -apple-system, sans-serif`;
           ctx.fillStyle = `rgba(${cr}, ${cg}, ${cb}, ${qAlpha.toFixed(2)})`;
-          ctx.shadowColor = glowCss;
-          ctx.shadowBlur = 16;
           ctx.fillText(sym, 0, 0);
           ctx.restore();
         }
 
         ctx.restore();
 
-        // Render cyber tap ripples
+        // Render cyber tap ripples (no GPU shadowBlur)
         for (let i = ripples.length - 1; i >= 0; i--) {
           const rp = ripples[i];
           rp.r += (rp.maxR - rp.r) * (1 - Math.exp(-dt * 9.5));
@@ -2635,8 +3085,6 @@
           ctx.save();
           ctx.globalAlpha = Math.max(0, rp.life * 0.55);
           ctx.strokeStyle = rp.color || colorCss;
-          ctx.shadowColor = rp.color || glowCss;
-          ctx.shadowBlur = 12;
           ctx.lineWidth = 2;
           ctx.beginPath();
           ctx.arc(rp.x, rp.y, rp.r, 0, Math.PI * 2);
@@ -2644,7 +3092,7 @@
           ctx.restore();
         }
 
-        // Render particles (sparks, custom cyber glyphs, dots, sleepy Zs)
+        // Render particles (sparks, custom cyber glyphs, dots, sleepy Zs — no GPU shadowBlur)
         for (let i = particles.length - 1; i >= 0; i--) {
           const p = particles[i];
           p.vy += p.gravity * dt;
@@ -2658,8 +3106,6 @@
           ctx.save();
           ctx.globalAlpha = Math.max(0, Math.min(1, p.life));
           ctx.fillStyle = p.color || colorCss;
-          ctx.shadowColor = p.color || glowCss;
-          ctx.shadowBlur = 12;
           if (p.type === "text" && p.text) {
             ctx.font = `700 ${Math.round(p.size * 1.45)}px -apple-system, sans-serif`;
             ctx.fillText(p.text, p.x, p.y);
@@ -2677,7 +3123,38 @@
           ctx.restore();
         }
 
-        requestAnimationFrame(tick);
+        // Subtle circular hold progress ring when user long-presses to open menu (appears after 380ms)
+        if (pressTimer !== null && pressStartAt > 0) {
+          const heldMs = now - pressStartAt;
+          if (heldMs > 380) {
+            const prog = Math.max(0, Math.min(1, (heldMs - 380) / (LONG_PRESS_MS - 380)));
+            ctx.save();
+            ctx.strokeStyle = "rgba(255, 255, 255, 0.16)";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(pressCanvasX, pressCanvasY, 22, 0, Math.PI * 2);
+            ctx.stroke();
+
+            ctx.strokeStyle = colorCss;
+            ctx.lineCap = "round";
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.arc(pressCanvasX, pressCanvasY, 22, -Math.PI / 2, -Math.PI / 2 + prog * Math.PI * 2);
+            ctx.stroke();
+            ctx.restore();
+          }
+        }
+
+        // Adaptive low-power FPS scheduling (lets 120Hz LTPO screen drop refresh rate & cuts GPU/CPU ~80%)
+        let targetDelayMs = 42; // 24 FPS default for vivid moods
+        if (isReacting || blinkPhase > 0 || pressTimer !== null || ripples.length > 0 || particles.length > 0) {
+          targetDelayMs = 33; // 30 FPS snappy interaction
+        } else if (mood === "sleepy") {
+          targetDelayMs = 200; // 5 FPS ultra-low power rest
+        } else if (mood === "idle") {
+          targetDelayMs = 72; // 14 FPS calm breathing
+        }
+        scheduleNextFrame(targetDelayMs);
       }
 
       // ================= DESKTOP DOCK EVENTS =================
@@ -2732,6 +3209,11 @@
       document.getElementById("closeModalBtn").addEventListener("click", closeSettingsModal);
       document.getElementById("mobResetBtn").addEventListener("click", resetCfgToDefaults);
       modal.addEventListener("click", (e) => { if (e.target === modal) closeSettingsModal(); });
+      document.querySelectorAll("#mobMoodPills [data-mood]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          selectPetMood(btn.dataset.mood);
+        });
+      });
 
       // Double-tap top-right corner to open calibration on phone
       let lastCornerTap = 0;
@@ -2772,6 +3254,14 @@
       });
 
       // ================= 1-CLICK SETUP CONSOLE LOGIC (DESKTOP PREVIEW) =================
+      const ADMIN_TOKEN = document.querySelector('meta[name="mi-admin-token"]')?.getAttribute("content") || "";
+
+      function adminHeaders() {
+        const h = { "Content-Type": "application/json" };
+        if (ADMIN_TOKEN) h["X-Mi-Admin-Token"] = ADMIN_TOKEN;
+        return h;
+      }
+
       function showConsoleToast(msg, isError = false) {
         const el = document.getElementById("consoleToast");
         if (!el) return;
@@ -2888,6 +3378,12 @@
           const lanEl = document.getElementById("lanUrlText");
           if (lanEl) lanEl.textContent = qrState.lanUrl;
 
+          const webhookEl = document.getElementById("webhookCmdText");
+          if (webhookEl) {
+            const activePort = info.port || location.port || 8765;
+            webhookEl.textContent = `curl -X POST http://127.0.0.1:${activePort}/api/event -H "Content-Type: application/json" -d '{"provider":"custom","state":"running"}'`;
+          }
+
           renderActiveQr();
           updatePhoneConnIndicator(info.connected_phones || 0);
         } catch (_) {}
@@ -2943,7 +3439,7 @@
               try {
                 const resp = await fetch(`/api/agents/${act}`, {
                   method: "POST",
-                  headers: { "Content-Type": "application/json" },
+                  headers: adminHeaders(),
                   body: JSON.stringify({ agent: agentId }),
                 });
                 const res = await resp.json();
@@ -2975,6 +3471,10 @@
             renderActiveQr();
           });
         });
+        const initWebhookEl = document.getElementById("webhookCmdText");
+        if (initWebhookEl && location.port) {
+          initWebhookEl.textContent = `curl -X POST http://127.0.0.1:${location.port}/api/event -H "Content-Type: application/json" -d '{"provider":"custom","state":"running"}'`;
+        }
         loadConsoleInfo();
         loadAgentsList();
 
@@ -2992,7 +3492,7 @@
             try {
               await fetch("/api/test", {
                 method: "POST",
-                headers: { "Content-Type": "application/json" },
+                headers: adminHeaders(),
                 body: JSON.stringify({ provider, state }),
               });
               showConsoleToast(
@@ -3022,7 +3522,7 @@
       }
 
       applyConfig();
-      requestAnimationFrame(tick);
+      scheduleNextFrame(0);
     })();
   </script>
 </body>

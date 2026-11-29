@@ -1,27 +1,18 @@
 package com.mirearpet;
 
-import android.content.Context;
 import android.os.Handler;
 import android.os.Looper;
 
-import java.io.OutputStream;
-import java.net.HttpURLConnection;
-import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
 
 /**
- * In-app ring-buffer diagnostic logger with:
- * - Millisecond timestamps
- * - Live UI listener for MainActivity log viewer & 1-tap clipboard copy
- * - Best-effort async upload to PC server's /api/client-log endpoint
+ * Pure local in-app ring-buffer diagnostic logger.
+ * Deliberately performs ZERO automatic background HTTP uploads so Wi-Fi radio is never woken up by logging.
  */
 public final class DiagLog {
     public interface Listener {
@@ -32,16 +23,26 @@ public final class DiagLog {
     private static final List<String> LINES = new ArrayList<>();
     private static final List<Listener> LISTENERS = new CopyOnWriteArrayList<>();
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
-    private static final ExecutorService NET_EXEC = Executors.newSingleThreadExecutor();
     private static volatile String serverBaseUrl = "";
 
     private DiagLog() {}
 
     public static void setServerUrl(String url) {
-        if (url == null) return;
+        if (url == null) {
+            serverBaseUrl = "";
+            return;
+        }
         String u = url.trim();
         while (u.endsWith("/")) u = u.substring(0, u.length() - 1);
-        serverBaseUrl = u;
+        if (u.startsWith("http://") || u.startsWith("https://")) {
+            serverBaseUrl = u;
+        } else {
+            serverBaseUrl = "";
+        }
+    }
+
+    public static String getServerUrl() {
+        return serverBaseUrl;
     }
 
     public static void addListener(Listener l) {
@@ -56,23 +57,16 @@ public final class DiagLog {
         if (msg == null) msg = "";
         String ts = new SimpleDateFormat("HH:mm:ss.SSS", Locale.US).format(new Date());
         String[] split = msg.replace("\r", "").split("\n");
-        StringBuilder batch = new StringBuilder();
         synchronized (LINES) {
             for (String part : split) {
                 if (part.trim().isEmpty()) continue;
-                String line = "[" + ts + "] [" + tag + "] " + part;
-                LINES.add(line);
-                batch.append(line).append('\n');
+                LINES.add("[" + ts + "] [" + tag + "] " + part);
                 while (LINES.size() > MAX_LINES) {
                     LINES.remove(0);
                 }
             }
         }
         notifyListeners();
-        final String payload = batch.toString();
-        if (!payload.isEmpty()) {
-            uploadBestEffort(payload);
-        }
     }
 
     public static String getAllText() {
@@ -84,6 +78,96 @@ public final class DiagLog {
             }
             return sb.toString().trim();
         }
+    }
+
+    /**
+     * Builds a concise diagnostic summary guaranteed to fit cleanly in a single chat message.
+     */
+    public static String getCompactSummary(String header, int maxChars) {
+        StringBuilder out = new StringBuilder();
+        if (header != null && !header.isEmpty()) {
+            out.append(header).append('\n');
+        }
+        List<String> snapshot;
+        synchronized (LINES) {
+            snapshot = new ArrayList<>(LINES);
+        }
+        if (snapshot.isEmpty()) {
+            out.append("(暂无日志)");
+            return out.toString();
+        }
+        List<String> picked = new ArrayList<>();
+        int used = out.length();
+        for (int i = snapshot.size() - 1; i >= 0; i--) {
+            String compact = compactLine(snapshot.get(i));
+            if (compact.isEmpty()) continue;
+            if (used + compact.length() + 1 > maxChars) {
+                break;
+            }
+            picked.add(compact);
+            used += compact.length() + 1;
+        }
+        for (int i = picked.size() - 1; i >= 0; i--) {
+            out.append(picked.get(i));
+            if (i > 0) out.append('\n');
+        }
+        return out.toString().trim();
+    }
+
+    private static String compactLine(String raw) {
+        if (raw == null) return "";
+        String s = raw.trim();
+        if (s.contains("LOG:roots_before") || s.contains("LOG:roots_after")
+                || s.contains("LOG:start mode=") || s.contains("LOG:am_start_pet=")
+                || s.contains("LOG:bring_main=Starting:") || s.contains("LOG:wait_hidden CONFIRMED")
+                || s.contains("LOG:withdraw_target") || s.contains("LOG:removeTask(")
+                || s.contains("withdraw exit=0") || s.contains("auto-withdraw exit=0")
+                || s.contains("onStop(d=0) 已完成") || s.contains("主屏暂存自动退后台")
+                || s.contains("贴桌传感器就绪: true") || s.contains("launchOnRearDisplay start")
+                || s.contains("检测到已有背屏实例") || s.contains("RearPetActivity.onStart ")
+                || s.contains("RearPetActivity.onCreate ")) {
+            return "";
+        }
+        String ts = "";
+        if (s.length() >= 10 && s.charAt(0) == '[' && s.charAt(9) == '.') {
+            ts = s.substring(4, 9) + " ";
+            s = s.replaceFirst("^\\[[^\\]]+\\]\\s*", "");
+        }
+        s = s.replaceFirst("^\\[(PetAct|Helper|Web|Guard|Pet|Bridge|KeepAlive)\\]\\s*", "");
+        s = s.replace("com.mirearpet/.", ".")
+                .replace("com.mirearpet", "pkg")
+                .replace("com.xiaomi.subscreencenter/.SubScreenLauncher", "SubScr")
+                .replace("android.hardware.input.InputManagerGlobal", "IM")
+                .replace("RearPetActivity.onConfigChanged ", "cfg ")
+                .replace("RearPetActivity.onResume ", "res ")
+                .replace("RearPetActivity.onPause ", "pau ")
+                .replace("RearPetActivity.onStop ", "stp ")
+                .replace("RearPetActivity.onDestroy ", "dst ")
+                .replace("RearPetActivity.", "Pet.")
+                .replace("displayId=", "d")
+                .replace(" size=", " ")
+                .replaceAll(" dpi=\\d+", "")
+                .replaceAll(" taskId=\\d+", "")
+                .replace("在 d1 原生创建 WebView -> ", "mkWeb ")
+                .replace("onPageFinished ", "web ")
+                .replace(" view=", " ")
+                .replace("LOG:wakeDisplay(1) via IM ok=true", "wk1=ok")
+                .replace("LOG:rear_wakelock=", "wl=")
+                .replace("OK:moved:", "mvOK:")
+                .replace("OK:withdrawn:", "wdOK:")
+                .replace("OK:guard_rebuilt:", "grdOK:")
+                .replace("背屏竖屏(", "rot(")
+                .replace(")，请求横屏", ")")
+                .replace("贴桌休眠(", "slp(")
+                .replace("退出休眠(", "wk(")
+                .replace("安全熔断：抵达背屏 ", "ABORT:")
+                .replace("背屏实例被拉回主屏(", "EX_D0(")
+                .replace("，立即自毁", "");
+        String line = ts + s.trim();
+        if (line.length() > 56) {
+            line = line.substring(0, 53) + "...";
+        }
+        return line;
     }
 
     public static String getTailText(int maxLines) {
@@ -111,35 +195,6 @@ public final class DiagLog {
                 try {
                     l.onLogUpdated();
                 } catch (Throwable ignored) {}
-            }
-        });
-    }
-
-    private static void uploadBestEffort(String text) {
-        final String base = serverBaseUrl;
-        if (base == null || base.isEmpty() || base.contains("127.0.0.1") == false && !base.startsWith("http")) {
-            return;
-        }
-        if (!base.startsWith("http://") && !base.startsWith("https://")) return;
-        NET_EXEC.execute(() -> {
-            HttpURLConnection conn = null;
-            try {
-                URL url = new URL(base + "/api/client-log");
-                conn = (HttpURLConnection) url.openConnection();
-                conn.setRequestMethod("POST");
-                conn.setConnectTimeout(800);
-                conn.setReadTimeout(800);
-                conn.setDoOutput(true);
-                conn.setRequestProperty("Content-Type", "text/plain; charset=utf-8");
-                byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
-                conn.setFixedLengthStreamingMode(bytes.length);
-                try (OutputStream os = conn.getOutputStream()) {
-                    os.write(bytes);
-                }
-                conn.getResponseCode();
-            } catch (Throwable ignored) {
-            } finally {
-                if (conn != null) conn.disconnect();
             }
         });
     }

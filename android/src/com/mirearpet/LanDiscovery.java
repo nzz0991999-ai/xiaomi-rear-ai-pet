@@ -11,6 +11,7 @@ import java.net.InetAddress;
 import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
 import java.net.SocketTimeoutException;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Enumeration;
@@ -93,9 +94,18 @@ public final class LanDiscovery {
                             String raw = new String(pkt.getData(), 0, pkt.getLength(), StandardCharsets.UTF_8).trim();
                             JSONObject obj = new JSONObject(raw);
                             if ("mi-rear-pet".equals(obj.optString("service"))) {
-                                String ip = obj.optString("ip", pkt.getAddress().getHostAddress());
+                                InetAddress source = pkt.getAddress();
+                                if (!source.isSiteLocalAddress() && !source.isLinkLocalAddress()) continue;
+                                String ip = source.getHostAddress();
                                 int port = obj.optInt("port", 8765);
-                                String url = obj.optString("url", "http://" + ip + ":" + port + "/");
+                                if (port < 1 || port > 65535) continue;
+                                String defaultUrl = new URI("http", null, ip, port, "/", null, null).toString();
+                                URI advertised = new URI(obj.optString("url", defaultUrl));
+                                int advertisedPort = advertised.getPort() < 0 ? 80 : advertised.getPort();
+                                if (!"http".equalsIgnoreCase(advertised.getScheme())
+                                        || advertised.getUserInfo() != null || advertisedPort != port
+                                        || !new URI(defaultUrl).getHost().equalsIgnoreCase(advertised.getHost())) continue;
+                                String url = defaultUrl;
                                 String host = obj.optString("host", ip);
                                 String os = obj.optString("os", "");
                                 found.put(url, new DiscoveredHost(host, os, ip, port, url));

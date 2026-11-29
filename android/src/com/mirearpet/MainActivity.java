@@ -33,6 +33,7 @@ import java.util.List;
  * Clean, beginner-friendly control launcher for Xiaomi Rear Screen AI Pet.
  * - Auto-discovers PC server on the same Wi-Fi (UDP 8766)
  * - Guided Shizuku install -> activate -> authorize -> 1-tap rear projection flow
+ * - Guard Mode + Back-face-down eco sleep toggle
  * - Borderless fullscreen mode for any Android phone/tablet (no Shizuku required)
  * - In-app 1-tap OTA updates + collapsed compact diagnostics
  */
@@ -52,9 +53,13 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
     private Button updateBannerBtn;
     private Button shizukuActionBtn;
     private Button openShizukuBtn;
+    private Button rearBtn;
     private Switch guardSwitch;
+    private Switch ecoFaceDownSwitch;
+    private boolean syncingSwitches = false;
     private List<LanDiscovery.DiscoveredHost> lastHosts;
     private AppUpdater.UpdateInfo pendingUpdate;
+    private long lastAutoUpdateCheckAt = 0L;
 
     // Non-stacking, rate-limited Toast state
     private Toast activeToast;
@@ -64,7 +69,7 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
-        prefs = getSharedPreferences("mi_rear_pet", MODE_PRIVATE);
+        prefs = getSharedPreferences(RearPetActivity.PREFS_NAME, MODE_PRIVATE);
         ShizukuBridge.initContext(getApplicationContext());
         ShizukuBridge.addListener(this);
         DiagLog.addListener(this);
@@ -85,17 +90,19 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
         }
 
         ShizukuBridge.requestBinderFromManager(this);
+        ShizukuBridge.captureOfficialRearRotation(this, ShizukuBridge.detectRearDisplayId(this));
         refreshStatusUi();
         startDiscovery();
-        checkForUpdate(false);
+        checkForUpdate(false, false);
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         ShizukuBridge.requestBinderFromManager(this);
+        ShizukuBridge.captureOfficialRearRotation(this, ShizukuBridge.detectRearDisplayId(this));
         refreshStatusUi();
-        checkForUpdate(false);
+        checkForUpdate(false, false);
     }
 
     @Override
@@ -116,7 +123,7 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
     @Override
     public void onLogUpdated() {
         if (diagLogView != null) {
-            diagLogView.setText(DiagLog.getTailText(40));
+            diagLogView.setText(DiagLog.getTailText(30));
         }
     }
 
@@ -247,11 +254,11 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
         Button checkUpdateBtn = makeButton("检查更新", Color.parseColor("#162336"), Color.parseColor("#92EDFF"), Color.parseColor("#2A4C6E"));
         checkUpdateBtn.setTextSize(12f);
         checkUpdateBtn.setPadding(dp(12), dp(6), dp(12), dp(6));
-        checkUpdateBtn.setOnClickListener(v -> checkForUpdate(true));
+        checkUpdateBtn.setOnClickListener(v -> checkForUpdate(true, true));
         headerRow.addView(checkUpdateBtn);
         root.addView(headerRow);
 
-        // OTA update banner (hidden unless newer version exists on PC)
+        // OTA update banner (hidden unless newer version exists on PC or GitHub)
         updateBannerBtn = makeButton("发现新版本 · 点击立即更新", Color.parseColor("#1C1540"), Color.parseColor("#D6B8FF"), Color.parseColor("#8E63FF"));
         updateBannerBtn.setTextSize(13.5f);
         updateBannerBtn.setPadding(dp(14), dp(11), dp(14), dp(11));
@@ -370,7 +377,7 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
         card2.addView(shizukuGuideBody);
 
         // Primary CTA
-        Button rearBtn = makeButton("一键投到妙享背屏", Color.parseColor("#0D3B4C"), Color.parseColor("#7AF4FF"), Color.parseColor("#34E8FF"));
+        rearBtn = makeButton("一键投到妙享背屏", Color.parseColor("#0D3B4C"), Color.parseColor("#7AF4FF"), Color.parseColor("#34E8FF"));
         rearBtn.setTextSize(16f);
         rearBtn.setPadding(dp(16), dp(13), dp(16), dp(13));
         LinearLayout.LayoutParams rLp = new LinearLayout.LayoutParams(
@@ -390,13 +397,17 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
         stopRearBtn.setOnClickListener(v -> {
             if (RearGuardService.isRunning) {
                 toggleGuard(false);
-                if (guardSwitch != null) guardSwitch.setChecked(false);
+                if (guardSwitch != null) {
+                    syncingSwitches = true;
+                    guardSwitch.setChecked(false);
+                    syncingSwitches = false;
+                }
             }
             ShizukuBridge.withdrawFromRearDisplay(this, (ok, detail) -> showToast(detail));
         });
         card2.addView(stopRearBtn);
 
-        // Auto-Guard toggle row (keep exact wording per user preference)
+        // Auto-Guard toggle row
         LinearLayout guardRow = new LinearLayout(this);
         guardRow.setOrientation(LinearLayout.HORIZONTAL);
         guardRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -409,9 +420,56 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
 
         guardSwitch = new Switch(this);
         guardSwitch.setChecked(RearGuardService.isRunning);
-        guardSwitch.setOnCheckedChangeListener((btn, checked) -> toggleGuard(checked));
+        guardSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            if (!syncingSwitches) toggleGuard(checked);
+        });
         guardRow.addView(guardSwitch);
         card2.addView(guardRow);
+
+        // Eco face-down pure-black sleep toggle row (default ON)
+        LinearLayout ecoRow = new LinearLayout(this);
+        ecoRow.setOrientation(LinearLayout.HORIZONTAL);
+        ecoRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams erLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        erLp.topMargin = dp(10);
+        ecoRow.setLayoutParams(erLp);
+
+        TextView ecoLabel = new TextView(this);
+        ecoLabel.setText("背面贴桌自动黑屏休眠（省电推荐）");
+        ecoLabel.setTextColor(Color.parseColor("#D5E3F0"));
+        ecoLabel.setTextSize(13f);
+        ecoLabel.setLayoutParams(new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        ecoRow.addView(ecoLabel);
+
+        ecoFaceDownSwitch = new Switch(this);
+        ecoFaceDownSwitch.setChecked(prefs.getBoolean("eco_facedown", true));
+        ecoFaceDownSwitch.setOnCheckedChangeListener((btn, checked) -> {
+            if (syncingSwitches) return;
+            prefs.edit().putBoolean("eco_facedown", checked).apply();
+            RearPetActivity.setEcoFaceDownEnabled(checked);
+            if (RearGuardService.isRunning) {
+                Intent cfgIntent = new Intent(this, RearGuardService.class);
+                cfgIntent.setAction(RearGuardService.ACTION_UPDATE_CONFIG);
+                cfgIntent.putExtra("eco_facedown", checked);
+                cfgIntent.putExtra("url", currentUrl());
+                startService(cfgIntent);
+            }
+            showToast(checked ? "已开启背面贴桌自动黑屏省电" : "已关闭背面贴桌休眠（背屏保持常亮）");
+        });
+        ecoRow.addView(ecoFaceDownSwitch);
+        card2.addView(ecoRow);
+
+        TextView ecoHint = new TextView(this);
+        ecoHint.setText("正面朝上平放桌面 5 秒后背屏纯黑休眠，拿起或翻转立即亮回");
+        ecoHint.setTextColor(Color.parseColor("#7D95AD"));
+        ecoHint.setTextSize(11f);
+        ecoHint.setLineSpacing(dp(2), 1f);
+        LinearLayout.LayoutParams ehLp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        ehLp.topMargin = dp(3);
+        ecoHint.setLayoutParams(ehLp);
+        card2.addView(ecoHint);
         root.addView(card2);
 
         // Card 3: Regular Phone / Tablet Fullscreen Mode
@@ -492,7 +550,7 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
         diagContentBox.addView(diagBtnRow);
 
         diagLogView = new TextView(this);
-        diagLogView.setText(DiagLog.getTailText(40));
+        diagLogView.setText(DiagLog.getTailText(30));
         diagLogView.setTextColor(Color.parseColor("#9BC0D9"));
         diagLogView.setTextSize(10f);
         diagLogView.setTypeface(Typeface.MONOSPACE);
@@ -535,22 +593,49 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
         }
         savePrefs();
         int did = ShizukuBridge.detectRearDisplayId(this);
-        ShizukuBridge.launchOnRearDisplay(this, currentUrl(), did, (ok, detail) -> showToast(detail));
+        if (rearBtn != null) {
+            rearBtn.setEnabled(false);
+            rearBtn.setText("正在安全投射到妙享背屏...");
+        }
+        ShizukuBridge.launchOnRearDisplay(this, currentUrl(), did, (ok, detail) -> {
+            if (rearBtn != null) {
+                rearBtn.setEnabled(true);
+                rearBtn.setText("一键投到妙享背屏");
+            }
+            showToast(detail);
+        });
     }
 
     private void copyLogsToClipboard() {
         try {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
             if (cm != null) {
-                cm.setPrimaryClip(ClipData.newPlainText("MiRearPet_DiagLog", DiagLog.getAllText()));
-                showToast("已复制日志，直接粘贴发送即可");
+                int did = prefs.getInt("display_id", 1);
+                int curRot = ShizukuBridge.getDisplayRotation(this, did);
+                int offRot = prefs.getInt("official_rear_rot", -1);
+                String header = "v" + AppUpdater.getLocalVersionName(this)
+                        + " " + Build.MODEL
+                        + " A" + Build.VERSION.RELEASE
+                        + " Shz=" + (ShizukuBridge.isPermissionGranted() ? "OK" : (ShizukuBridge.isBinderAlive() ? "NO_PERM" : "OFF"))
+                        + " Grd=" + (RearGuardService.isRunning ? "ON" : "OFF")
+                        + " d" + did + "=" + ShizukuBridge.getDisplayState(this, did)
+                        + " r" + curRot + "/" + offRot;
+                String compact = DiagLog.getCompactSummary(header, 420);
+                cm.setPrimaryClip(ClipData.newPlainText("MiRearPet_DiagLog", compact));
+                showToast("已复制诊断摘要(" + compact.length() + "字)，直接粘贴发送即可");
             }
         } catch (Throwable t) {
             showToast("复制失败: " + t.getMessage());
         }
     }
 
-    private void checkForUpdate(boolean manual) {
+    private void checkForUpdate(boolean manual, boolean bypassThrottle) {
+        long now = SystemClock.uptimeMillis();
+        if (!manual && !bypassThrottle && (now - lastAutoUpdateCheckAt) < 15000L) {
+            return;
+        }
+        lastAutoUpdateCheckAt = now;
+        if (manual) showToast("正在检查新版本...");
         String u = urlInput != null ? urlInput.getText().toString().trim() : "";
         String baseUrl = u.isEmpty() ? "" : currentUrl();
         AppUpdater.checkUpdateAsync(this, baseUrl, info -> {
@@ -574,11 +659,11 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
     private void startPendingUpdate() {
         AppUpdater.UpdateInfo info = pendingUpdate;
         if (info == null || !info.hasUpdate) {
-            checkForUpdate(true);
+            checkForUpdate(true, true);
             return;
         }
         updateBannerBtn.setEnabled(false);
-        AppUpdater.downloadAndInstallAsync(this, info.apkUrl, info.remoteVersionName, new AppUpdater.InstallCallback() {
+        AppUpdater.downloadAndInstallAsync(this, info, new AppUpdater.InstallCallback() {
             @Override
             public void onProgress(String statusText) {
                 updateBannerBtn.setText(statusText);
@@ -626,12 +711,10 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
                 public void onDone(boolean ok, String detail) {
                     shizukuActionBtn.setEnabled(true);
                     refreshStatusUi();
-                    if (ok) {
-                        showToast(detail);
-                    } else if (detail != null && detail.contains("HTTP 404")) {
+                    showToast(detail);
+                    if (!ok && detail != null && (detail.contains("HTTP 404")
+                            || detail.contains("Shizuku 签名校验失败"))) {
                         openShizukuDownloadPage();
-                    } else {
-                        showToast(detail);
                     }
                 }
             });
@@ -691,13 +774,16 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
         Intent svc = new Intent(this, RearGuardService.class);
         if (enable) {
             if (!ShizukuBridge.isPermissionGranted()) {
+                syncingSwitches = true;
                 guardSwitch.setChecked(false);
+                syncingSwitches = false;
                 showToast("请先完成 Shizuku 授权再开启守护模式");
                 return;
             }
             svc.setAction(RearGuardService.ACTION_START);
             svc.putExtra("url", currentUrl());
             svc.putExtra("display_id", ShizukuBridge.detectRearDisplayId(this));
+            svc.putExtra("eco_facedown", prefs.getBoolean("eco_facedown", true));
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 startForegroundService(svc);
             } else {
@@ -759,9 +845,14 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
             nextStepBanner.setBackground(roundedBg(Color.parseColor("#0D261D"), Color.parseColor("#2A7A58"), 12));
         }
 
+        syncingSwitches = true;
         if (guardSwitch != null) {
             guardSwitch.setChecked(RearGuardService.isRunning);
         }
+        if (ecoFaceDownSwitch != null) {
+            ecoFaceDownSwitch.setChecked(prefs.getBoolean("eco_facedown", true));
+        }
+        syncingSwitches = false;
     }
 
     private void startDiscovery() {
@@ -774,10 +865,11 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
 
         LanDiscovery.discoverAsync(hosts -> {
             lastHosts = hosts;
-            if (hosts.size() == 1) {
+            if (hosts.size() == 1 && urlInput.getText().toString().trim().isEmpty()
+                    && prefs.getString("url", "").trim().isEmpty()) {
                 urlInput.setText(hosts.get(0).url);
                 savePrefs();
-                checkForUpdate(false);
+                checkForUpdate(false, true);
             }
             renderDiscoveredHosts();
         });
@@ -814,7 +906,7 @@ public class MainActivity extends Activity implements ShizukuBridge.Listener, Di
                 urlInput.setText(h.url);
                 savePrefs();
                 renderDiscoveredHosts();
-                checkForUpdate(false);
+                checkForUpdate(false, true);
                 showToast("已连接：" + h.host);
             });
             discoveredBox.addView(chip);

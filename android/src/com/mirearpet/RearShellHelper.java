@@ -8,7 +8,11 @@ import android.view.InputEvent;
 import android.view.KeyEvent;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.InputStreamReader;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.TimeUnit;
 import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Locale;
@@ -70,7 +74,7 @@ public final class RearShellHelper {
             }
 
             if ("withdraw".equals(mode)) {
-                handleWithdraw(atm, getRoots, moveRoot, pkg);
+                handleWithdraw(atm, atmClass, getRoots, moveRoot, pkg);
                 return;
             }
 
@@ -105,7 +109,7 @@ public final class RearShellHelper {
 
             int displayId = Integer.parseInt(args[2]);
             String url = args[3];
-            handleProject(atm, getRoots, moveRoot, pkg, displayId, url);
+            handleProject(atm, atmClass, getRoots, moveRoot, pkg, displayId, url);
         } catch (Throwable t) {
             Throwable cause = t.getCause() != null ? t.getCause() : t;
             System.out.println("FAIL:exception:" + cause.getClass().getSimpleName() + ":" + oneLine(String.valueOf(cause.getMessage())));
@@ -156,7 +160,7 @@ public final class RearShellHelper {
 
     /**
      * Persistent shell daemon held while Guard Mode is enabled:
-     * 1) Acquires a rear-display-only SCREEN_BRIGHT_WAKE_LOCK on displayId=1 (identical to MRSS RearPowerControl)
+     * 1) Acquires a rear-display-only SCREEN_BRIGHT_WAKE_LOCK on displayId=1
      *    so locking Display 0 does NOT automatically blank Display 1.
      * 2) Listens on stdin for "refront" / "wake" / "pause_lock" / "resume_lock" / "quit" commands with 0% idle CPU.
      */
@@ -269,23 +273,21 @@ public final class RearShellHelper {
                             System.out.flush();
                             continue;
                         }
-                        dumpRoots("lock_before", atm, getRoots, pkg);
-                        String ds = runCmd("sh", "-c", "dumpsys display | grep -E 'mState=' | head -n 4");
-                        System.out.println("LOG:lock_disp=" + oneLine(ds, 160));
                         TaskInfo rearTask = findTask(atm, getRoots, pkg, "RearPetActivity");
                         if (rearTask != null && rearTask.displayId == displayId && !rearTask.visible) {
                             System.out.println("LOG:lock_refront bringing root=" + rearTask.rootId + " back on top of d=" + displayId);
+                            wakeDisplay(displayId);
+                            try { Thread.sleep(80); } catch (InterruptedException ignored) {}
+                            tryMoveTaskToFront(rearTask.rootId);
                             try {
                                 moveRoot.invoke(atm, rearTask.rootId, displayId);
                             } catch (Throwable ignored) {}
-                            try {
-                                Method setFocused = atmClass.getMethod("setFocusedRootTask", int.class);
-                                setFocused.invoke(atm, rearTask.rootId);
-                            } catch (Throwable ignored) {}
-                            try { Thread.sleep(150); } catch (InterruptedException ignored) {}
-                            dumpRoots("lock_after", atm, getRoots, pkg);
+                            trySetFocusedRootTask(atm, atmClass, rearTask.rootId);
+                            try { Thread.sleep(120); } catch (InterruptedException ignored) {}
+                            wakeDisplay(displayId);
+                        } else if (rearTask != null && rearTask.displayId == displayId && rearTask.visible) {
+                            wakeDisplay(displayId);
                         }
-                        wakeDisplay(displayId);
                     } catch (Throwable t) {
                         System.out.println("LOG:lock_refront_err=" + oneLine(String.valueOf(t.getMessage()), 140));
                     }
@@ -305,11 +307,11 @@ public final class RearShellHelper {
     }
 
     /**
-     * Silent background guard restore:
+     * Strictly Display-1-ONLY background guard restore:
      * 1) Yields immediately if Camera or a protected system UI is active on Display 0 or Display 1.
-     * 2) Prefers in-place Display-1 refront without touching Display 0 at all.
-     * 3) Only performs Display-0 staging when RearPetActivity is dead AND Display 0 is on Launcher or our own app,
-     *    and returns Display 0 back to Home Launcher (NEVER hijacking Display 0 with MainActivity).
+     * 2) ONLY performs in-place Display-1 refront (`wakeDisplay` + `moveTaskToFront` + `setFocusedRootTask`).
+     * 3) NEVER moves RearPetActivity back to Display 0 and NEVER launches `am start --display 0` in background,
+     *    making it 100% impossible for Guard Mode to pop or freeze the pet onto the user's main screen!
      */
     private static void handleGuardRepin(Object atm, Class<?> atmClass, Method getRoots, Method moveRoot,
                                          String pkg, int displayId, String url) throws Exception {
@@ -320,140 +322,104 @@ public final class RearShellHelper {
         }
 
         TaskInfo existing = findTask(atm, getRoots, pkg, "RearPetActivity");
-        if (existing != null && existing.displayId == displayId) {
-            if (existing.visible) {
-                System.out.println("OK:already_on_rear:root=" + existing.rootId + ":display=" + displayId);
-                System.exit(0);
-            }
-            // Step A: Try silent in-place refront on Display 1 without ever touching Display 0
-            System.out.println("LOG:guard_refront_inplace root=" + existing.rootId + " d=" + displayId);
-            try {
-                moveRoot.invoke(atm, existing.rootId, displayId);
-            } catch (Throwable ignored) {}
-            try {
-                Method setFocused = atmClass.getMethod("setFocusedRootTask", int.class);
-                setFocused.invoke(atm, existing.rootId);
-            } catch (Throwable ignored) {}
-            try { Thread.sleep(220); } catch (InterruptedException ignored) {}
-
-            TaskInfo afterInPlace = findTask(atm, getRoots, pkg, "RearPetActivity");
-            if (afterInPlace != null && afterInPlace.displayId == displayId && afterInPlace.visible) {
-                wakeDisplay(displayId);
-                System.out.println("OK:refront_silent:root=" + afterInPlace.rootId + ":display=" + displayId);
-                System.exit(0);
-            }
-            existing = afterInPlace;
-        }
-
-        // Step B: Cold rebuild needed. Only stage on Display 0 when Display 0 is idle on Launcher or our own app!
-        TaskInfo frontTask = findTopVisibleTaskOnDisplay(atm, getRoots, 0);
-        if (!isSafeFrontForStaging(frontTask, pkg)) {
-            String frontComp = frontTask != null ? frontTask.topComponent : "unknown";
-            System.out.println("OK:defer_front_busy:" + frontComp);
-            System.exit(0);
-        }
-
-        blocker = findYieldBlocker(atm, getRoots, pkg, displayId);
-        if (blocker != null) {
-            System.out.println("OK:yield:" + blocker);
-            System.exit(0);
-        }
-
-        boolean frontWasSelf = frontTask != null && frontTask.topComponent != null
-                && frontTask.topComponent.startsWith(pkg + "/");
-        System.out.println("LOG:guard_rebuild front=" + (frontTask != null ? frontTask.topComponent : "null")
-                + " frontWasSelf=" + frontWasSelf);
-
-        if (existing != null && existing.displayId != 0) {
-            moveRoot.invoke(atm, existing.rootId, 0);
-            try { Thread.sleep(450); } catch (InterruptedException ignored) {}
-            existing = findTask(atm, getRoots, pkg, "RearPetActivity");
-        }
-
         if (existing == null) {
-            String startOut = runCmd("am", "start", "-W",
-                    "--display", "0",
-                    "-n", pkg + "/.RearPetActivity",
-                    "--es", "url", url,
-                    "--ez", "rear_mode", "true",
-                    "--ei", "target_display", String.valueOf(displayId));
-            existing = waitForTask(atm, getRoots, pkg, "RearPetActivity", 2200);
-            if (existing == null) {
-                System.out.println("FAIL:guard_task_not_found:" + oneLine(startOut, 160));
-                System.exit(1);
-            }
-            if (existing.displayId != 0) {
-                moveRoot.invoke(atm, existing.rootId, 0);
-                try { Thread.sleep(300); } catch (InterruptedException ignored) {}
-            }
-            try { Thread.sleep(260); } catch (InterruptedException ignored) {}
+            System.out.println("OK:no_rear_task");
+            System.exit(0);
         }
-
-        // Return Display 0 to Home Launcher (or MainActivity ONLY if user was already inside our app)
-        if (frontWasSelf) {
-            runCmd("am", "start", "-W",
-                    "--display", "0",
-                    "-n", pkg + "/.MainActivity",
-                    "--activity-reorder-to-front");
-        } else {
-            runCmd("am", "start", "-W",
-                    "--display", "0",
-                    "-a", "android.intent.action.MAIN",
-                    "-c", "android.intent.category.HOME");
+        if (existing.displayId != displayId) {
+            // Never allow a stray RearPetActivity task to linger on Display 0
+            if (existing.displayId == 0) {
+                tryRemoveTask(atm, atmClass, existing.rootId);
+            }
+            System.out.println("OK:cleaned_non_rear:d=" + existing.displayId);
+            System.exit(0);
         }
-        try { Thread.sleep(720); } catch (InterruptedException ignored) {}
-
-        // Re-check blocker right before moving to Display 1 in case Camera opened mid-transition
-        blocker = findYieldBlocker(atm, getRoots, pkg, displayId);
-        if (blocker != null) {
-            System.out.println("OK:yield_mid:" + blocker);
+        if (existing.visible) {
+            System.out.println("OK:already_on_rear:root=" + existing.rootId + ":display=" + displayId);
             System.exit(0);
         }
 
-        moveRoot.invoke(atm, existing.rootId, displayId);
-        try { Thread.sleep(240); } catch (InterruptedException ignored) {}
-        TaskInfo afterMove = findTask(atm, getRoots, pkg, "RearPetActivity");
-        if (afterMove != null && afterMove.displayId == displayId) {
+        // Strict in-place Display-1 refront (NEVER touches Display 0!)
+        System.out.println("LOG:guard_refront_inplace root=" + existing.rootId + " d=" + displayId);
+        wakeDisplay(displayId);
+        try { Thread.sleep(80); } catch (InterruptedException ignored) {}
+        tryMoveTaskToFront(existing.rootId);
+        try {
+            moveRoot.invoke(atm, existing.rootId, displayId);
+        } catch (Throwable ignored) {}
+        trySetFocusedRootTask(atm, atmClass, existing.rootId);
+        try { Thread.sleep(220); } catch (InterruptedException ignored) {}
+
+        TaskInfo afterInPlace = findTask(atm, getRoots, pkg, "RearPetActivity");
+        if (afterInPlace != null && afterInPlace.displayId == displayId && !afterInPlace.visible) {
+            tryMoveTaskToFront(afterInPlace.rootId);
+            trySetFocusedRootTask(atm, atmClass, afterInPlace.rootId);
+            try { Thread.sleep(160); } catch (InterruptedException ignored) {}
+            afterInPlace = findTask(atm, getRoots, pkg, "RearPetActivity");
+        }
+        if (afterInPlace != null && afterInPlace.displayId == displayId && afterInPlace.visible) {
             wakeDisplay(displayId);
-            System.out.println("OK:guard_rebuilt:root=" + afterMove.rootId + ":display=" + displayId + ":vis=" + afterMove.visible);
+            System.out.println("OK:refront_silent:root=" + afterInPlace.rootId + ":display=" + displayId);
             System.exit(0);
         }
 
-        System.out.println("FAIL:guard_move_not_confirmed:root=" + existing.rootId);
-        System.exit(1);
+        System.out.println("OK:refront_pending:root=" + existing.rootId);
+        System.exit(0);
     }
 
-    private static void handleWithdraw(Object atm, Method getRoots, Method moveRoot, String pkg) throws Exception {
-        dumpRoots("before_withdraw", atm, getRoots, pkg);
+    private static void handleWithdraw(Object atm, Class<?> atmClass, Method getRoots, Method moveRoot, String pkg) throws Exception {
         TaskInfo existing = findTask(atm, getRoots, pkg, "RearPetActivity");
         if (existing == null) {
             System.out.println("OK:none");
             System.exit(0);
         }
         System.out.println("LOG:withdraw_target root=" + existing.rootId + " disp=" + existing.displayId + " vis=" + existing.visible);
-        if (existing.displayId != 0) {
-            moveRoot.invoke(atm, existing.rootId, 0);
-            try { Thread.sleep(260); } catch (InterruptedException ignored) {}
+        // Remove the task directly in place; NEVER bounce an active rear task back to Display 0!
+        tryRemoveTask(atm, atmClass, existing.rootId);
+        long deadline = SystemClock.uptimeMillis() + 1200L;
+        boolean retriedRemove = false;
+        while (SystemClock.uptimeMillis() < deadline) {
+            try { Thread.sleep(120); } catch (InterruptedException ignored) { break; }
+            TaskInfo check = findTask(atm, getRoots, pkg, "RearPetActivity");
+            if (check == null) {
+                System.out.println("OK:withdrawn:root=" + existing.rootId);
+                System.exit(0);
+            }
+            if (!retriedRemove && SystemClock.uptimeMillis() + 500L >= deadline) {
+                retriedRemove = true;
+                tryRemoveTask(atm, atmClass, check.rootId);
+            }
         }
-        dumpRoots("after_withdraw", atm, getRoots, pkg);
-        System.out.println("OK:withdrawn:root=" + existing.rootId);
-        System.exit(0);
+        TaskInfo stuck = findTask(atm, getRoots, pkg, "RearPetActivity");
+        if (stuck == null) {
+            System.out.println("OK:withdrawn:root=" + existing.rootId);
+            System.exit(0);
+        }
+        System.out.println("FAIL:withdraw_stuck:root=" + stuck.rootId + ":d=" + stuck.displayId + ":vis=" + stuck.visible);
+        System.exit(1);
     }
 
-    private static void handleProject(Object atm, Method getRoots, Method moveRoot,
+    private static void handleProject(Object atm, Class<?> atmClass, Method getRoots, Method moveRoot,
                                       String pkg, int displayId, String url) throws Exception {
         String targetActivity = pkg + "/.RearPetActivity";
         dumpRoots("before", atm, getRoots, pkg);
 
         TaskInfo existing = findTask(atm, getRoots, pkg, "RearPetActivity");
-        if (existing != null && existing.displayId == displayId) {
-            if (existing.visible) {
+        if (existing != null) {
+            if (existing.displayId == displayId && existing.visible) {
                 wakeDisplay(displayId);
                 System.out.println("OK:already_on_rear:root=" + existing.rootId + ":display=" + displayId);
                 System.exit(0);
             }
-            moveRoot.invoke(atm, existing.rootId, 0);
-            try { Thread.sleep(450); } catch (InterruptedException ignored) {}
+            // Any stale task (invisible on rear OR stuck on Display 0) must be cleanly removed
+            // before staging a fresh Display-0 -> Display-1 launch so HyperOS never leaks a frozen Surface!
+            System.out.println("LOG:cleanup_stale_task root=" + existing.rootId + " d=" + existing.displayId + " vis=" + existing.visible);
+            if (existing.displayId != 0) {
+                try { moveRoot.invoke(atm, existing.rootId, 0); } catch (Throwable ignored) {}
+                try { Thread.sleep(220); } catch (InterruptedException ignored) {}
+            }
+            tryRemoveTask(atm, atmClass, existing.rootId);
+            try { Thread.sleep(360); } catch (InterruptedException ignored) {}
             existing = findTask(atm, getRoots, pkg, "RearPetActivity");
         }
 
@@ -464,51 +430,189 @@ public final class RearShellHelper {
                     "--es", "url", url,
                     "--ez", "rear_mode", "true",
                     "--ei", "target_display", String.valueOf(displayId));
-            existing = waitForTask(atm, getRoots, pkg, "RearPetActivity", 2200);
+            System.out.println("LOG:am_start_pet=" + oneLine(startOut, 160));
+            existing = waitForTask(atm, getRoots, pkg, "RearPetActivity", 2400);
             if (existing == null) {
                 System.out.println("FAIL:task_not_found:" + oneLine(startOut, 160));
                 System.exit(1);
             }
             if (existing.displayId != 0) {
                 moveRoot.invoke(atm, existing.rootId, 0);
-                try { Thread.sleep(320); } catch (InterruptedException ignored) {}
+                try { Thread.sleep(280); } catch (InterruptedException ignored) {}
             }
-            try { Thread.sleep(280); } catch (InterruptedException ignored) {}
+            try { Thread.sleep(220); } catch (InterruptedException ignored) {}
         }
 
-        // Bring MainActivity back to front on Display 0 and wait ~720ms so RearPetActivity
-        // fully completes onPause() + onStop() on Display 0 before moveRootTaskToDisplay(rootId, 1).
-        runCmd("am", "start", "-W",
-                "--display", "0",
-                "-n", pkg + "/.MainActivity",
-                "--activity-reorder-to-front");
-        try { Thread.sleep(720); } catch (InterruptedException ignored) {}
+        // CRITICAL HYPEROS INVARIANT:
+        // NEVER invoke moveRootTaskToDisplay(rootId, 1) while RearPetActivity is still visible=true on Display 0!
+        // Otherwise HyperOS SurfaceFlinger skips detaching its Display-0 surface and freezes a 976x596 window
+        // on the top-left of the front screen. Actively cover Display 0 AND poll until visible==false!
+        bringFrontCoverToDisplay0(atm, atmClass, getRoots, pkg, true);
+        boolean hiddenOnFront = waitForTaskHiddenOnDisplay0(atm, getRoots, pkg, "RearPetActivity", 2800, true, atmClass);
+        if (!hiddenOnFront) {
+            dumpRoots("fail_still_vis", atm, getRoots, pkg);
+            tryRemoveTask(atm, atmClass, existing.rootId);
+            System.out.println("FAIL:still_visible_on_front:root=" + existing.rootId);
+            System.exit(1);
+        }
 
-        moveRoot.invoke(atm, existing.rootId, displayId);
-        try { Thread.sleep(240); } catch (InterruptedException ignored) {}
+        // Wait 820ms AFTER ActivityTaskManager confirms visible==false so HyperOS onStop(d=0) (~600ms) + SurfaceFlinger detach finish
+        try { Thread.sleep(820); } catch (InterruptedException ignored) {}
 
-        dumpRoots("after", atm, getRoots, pkg);
+        // Refresh rootId right before move in case task changed
+        TaskInfo readyToMove = findTask(atm, getRoots, pkg, "RearPetActivity");
+        if (readyToMove == null) {
+            System.out.println("FAIL:task_vanished_before_move");
+            System.exit(1);
+        }
+        if (readyToMove.displayId == 0 && readyToMove.visible) {
+            tryRemoveTask(atm, atmClass, readyToMove.rootId);
+            System.out.println("FAIL:task_regained_front_before_move:root=" + readyToMove.rootId);
+            System.exit(1);
+        }
 
-        TaskInfo afterMove = findTask(atm, getRoots, pkg, "RearPetActivity");
-        if (afterMove != null && afterMove.displayId == displayId) {
-            wakeDisplay(displayId);
-            System.out.println("OK:moved:root=" + afterMove.rootId + ":display=" + displayId + ":vis=" + afterMove.visible);
+        TaskInfo afterMove;
+        try {
+            moveRoot.invoke(atm, readyToMove.rootId, displayId);
+            afterMove = confirmVisibleRearTask(atm, atmClass, getRoots, pkg, displayId);
+            if (afterMove == null || afterMove.displayId != displayId || !afterMove.visible) {
+                // Stay clear of a second move if the task has regained visibility on Display 0.
+                if (afterMove != null && afterMove.displayId != displayId && !afterMove.visible) {
+                    moveRoot.invoke(atm, afterMove.rootId, displayId);
+                    afterMove = confirmVisibleRearTask(atm, atmClass, getRoots, pkg, displayId);
+                }
+            }
+        } catch (Exception e) {
+            tryRemoveTask(atm, atmClass, readyToMove.rootId);
+            throw e;
+        }
+        if (afterMove != null && afterMove.displayId == displayId && afterMove.visible) {
+            System.out.println("OK:moved:root=" + afterMove.rootId + ":display=" + displayId + ":vis=true");
             System.exit(0);
         }
 
-        wakeDisplay(displayId);
-        moveRoot.invoke(atm, existing.rootId, displayId);
-        try { Thread.sleep(260); } catch (InterruptedException ignored) {}
-        TaskInfo afterRetry = findTask(atm, getRoots, pkg, "RearPetActivity");
-        if (afterRetry != null && afterRetry.displayId == displayId) {
-            wakeDisplay(displayId);
-            System.out.println("OK:moved_retry:root=" + afterRetry.rootId + ":display=" + displayId + ":vis=" + afterRetry.visible);
-            System.exit(0);
-        }
-
-        int actualDisp = afterRetry != null ? afterRetry.displayId : -1;
-        System.out.println("FAIL:move_not_confirmed:root=" + existing.rootId + ":actualDisplay=" + actualDisp + ":target=" + displayId);
+        tryRemoveTask(atm, atmClass, afterMove != null ? afterMove.rootId : readyToMove.rootId);
+        System.out.println("FAIL:move_not_confirmed:root=" + readyToMove.rootId + ":actualDisplay="
+                + (afterMove != null ? afterMove.displayId : -1) + ":target=" + displayId);
         System.exit(1);
+    }
+
+    private static TaskInfo confirmVisibleRearTask(Object atm, Class<?> atmClass, Method getRoots,
+                                                   String pkg, int displayId) throws Exception {
+        wakeDisplay(displayId);
+        long deadline = SystemClock.elapsedRealtime() + 1200L;
+        int focusedRoot = -1;
+        TaskInfo task;
+        do {
+            task = findTask(atm, getRoots, pkg, "RearPetActivity");
+            if (task != null && task.displayId == displayId) {
+                if (task.visible) return task;
+                if (task.rootId != focusedRoot) {
+                    focusedRoot = task.rootId;
+                    trySetFocusedRootTask(atm, atmClass, focusedRoot);
+                    tryMoveTaskToFront(focusedRoot);
+                }
+            }
+            SystemClock.sleep(80L);
+        } while (SystemClock.elapsedRealtime() < deadline);
+        return findTask(atm, getRoots, pkg, "RearPetActivity");
+    }
+
+    private static void bringFrontCoverToDisplay0(Object atm, Class<?> atmClass, Method getRoots,
+                                                  String pkg, boolean preferMainActivity) {
+        if (preferMainActivity) {
+            try {
+                TaskInfo mainTask = findTask(atm, getRoots, pkg, "MainActivity");
+                if (mainTask != null && mainTask.displayId == 0) {
+                    trySetFocusedRootTask(atm, atmClass, mainTask.rootId);
+                }
+            } catch (Throwable ignored) {}
+            String out = runCmd("am", "start", "-W",
+                    "--display", "0",
+                    "-n", pkg + "/.MainActivity",
+                    "--activity-single-top");
+            System.out.println("LOG:bring_main=" + oneLine(out, 140));
+        } else {
+            String out = runCmd("am", "start", "-W",
+                    "--display", "0",
+                    "-a", "android.intent.action.MAIN",
+                    "-c", "android.intent.category.HOME");
+            System.out.println("LOG:bring_home=" + oneLine(out, 140));
+        }
+    }
+
+    private static boolean waitForTaskHiddenOnDisplay0(Object atm, Method getRoots, String pkg,
+                                                       String activityShort, long timeoutMs,
+                                                       boolean triedMainFirst, Class<?> atmClass) throws Exception {
+        long start = SystemClock.uptimeMillis();
+        long deadline = start + timeoutMs;
+        boolean homeFallbackSent = false;
+        while (true) {
+            TaskInfo t = findTask(atm, getRoots, pkg, activityShort);
+            if (t == null) {
+                System.out.println("LOG:wait_hidden task_gone elapsed=" + (SystemClock.uptimeMillis() - start) + "ms");
+                return false;
+            }
+            if (t.displayId == 0 && !t.visible) {
+                System.out.println("LOG:wait_hidden CONFIRMED root=" + t.rootId + " elapsed=" + (SystemClock.uptimeMillis() - start) + "ms");
+                return true;
+            }
+            long elapsed = SystemClock.uptimeMillis() - start;
+            if (triedMainFirst && !homeFallbackSent && elapsed > 1100) {
+                // If HyperOS throttled MainActivity re-fronting, cover Display 0 with Home Launcher to force onStop()!
+                homeFallbackSent = true;
+                System.out.println("LOG:wait_hidden fallback_home after " + elapsed + "ms");
+                bringFrontCoverToDisplay0(atm, atmClass, getRoots, pkg, false);
+            }
+            if (SystemClock.uptimeMillis() >= deadline) {
+                System.out.println("LOG:wait_hidden TIMEOUT root=" + t.rootId + " d=" + t.displayId + " vis=" + t.visible);
+                return false;
+            }
+            try { Thread.sleep(80); } catch (InterruptedException ignored) { return false; }
+        }
+    }
+
+    private static void trySetFocusedRootTask(Object atm, Class<?> atmClass, int rootId) {
+        try {
+            Method setFocused = atmClass.getMethod("setFocusedRootTask", int.class);
+            setFocused.invoke(atm, rootId);
+        } catch (Throwable ignored) {}
+    }
+
+    private static void tryMoveTaskToFront(int taskId) {
+        try {
+            IBinder amBinder = (IBinder) Class.forName("android.os.ServiceManager")
+                    .getMethod("getService", String.class).invoke(null, "activity");
+            Object am = Class.forName("android.app.IActivityManager$Stub")
+                    .getMethod("asInterface", IBinder.class).invoke(null, amBinder);
+            if (am != null) {
+                Method m = am.getClass().getMethod("moveTaskToFront",
+                        Class.forName("android.app.IApplicationThread"), String.class, int.class, int.class, android.os.Bundle.class);
+                m.invoke(am, null, "com.android.shell", taskId, 0, null);
+                return;
+            }
+        } catch (Throwable ignored) {}
+        try {
+            IBinder atmBinder = (IBinder) Class.forName("android.os.ServiceManager")
+                    .getMethod("getService", String.class).invoke(null, "activity_task");
+            Object atm = Class.forName("android.app.IActivityTaskManager$Stub")
+                    .getMethod("asInterface", IBinder.class).invoke(null, atmBinder);
+            if (atm != null) {
+                Method m = atm.getClass().getMethod("moveTaskToFront",
+                        Class.forName("android.app.IApplicationThread"), String.class, int.class, int.class, android.os.Bundle.class);
+                m.invoke(atm, null, "com.android.shell", taskId, 0, null);
+            }
+        } catch (Throwable ignored) {}
+    }
+
+    private static void tryRemoveTask(Object atm, Class<?> atmClass, int taskId) {
+        try {
+            Method removeTask = atmClass.getMethod("removeTask", int.class);
+            Object res = removeTask.invoke(atm, taskId);
+            System.out.println("LOG:removeTask(" + taskId + ")=" + res);
+        } catch (Throwable t) {
+            System.out.println("LOG:removeTask_err=" + oneLine(String.valueOf(t.getMessage()), 100));
+        }
     }
 
     private static TaskInfo waitForTask(Object atm, Method getRoots, String pkg, String activityShort, long timeoutMs) throws Exception {
@@ -568,27 +672,6 @@ public final class RearShellHelper {
         return null;
     }
 
-    private static TaskInfo findTopVisibleTaskOnDisplay(Object atm, Method getRoots, int targetDisplayId) throws Exception {
-        List<?> roots = (List<?>) getRoots.invoke(atm);
-        if (roots == null) return null;
-        for (Object root : roots) {
-            Class<?> type = root.getClass();
-            int dId = type.getField("displayId").getInt(root);
-            boolean vis = type.getField("visible").getBoolean(root);
-            if (dId != targetDisplayId || !vis) continue;
-            int rootId = type.getField("taskId").getInt(root);
-            ComponentName top = (ComponentName) type.getField("topActivity").get(root);
-            String[] names = (String[]) type.getField("childTaskNames").get(root);
-            int nChildren = names != null ? names.length : 0;
-            String topStr = top != null ? top.flattenToShortString()
-                    : (names != null && names.length > 0 && names[0] != null ? names[0] : "");
-            if (!topStr.isEmpty()) {
-                return new TaskInfo(rootId, dId, true, topStr, nChildren);
-            }
-        }
-        return null;
-    }
-
     private static boolean isCameraComponent(String comp) {
         if (comp == null || comp.isEmpty()) return false;
         String s = comp.toLowerCase(Locale.US);
@@ -615,24 +698,6 @@ public final class RearShellHelper {
                 || s.contains("alarm")
                 || s.contains("selfie")
                 || s.contains("subcamera");
-    }
-
-    private static boolean isSafeFrontForStaging(TaskInfo frontTask, String pkg) {
-        if (frontTask == null || frontTask.topComponent == null || frontTask.topComponent.isEmpty()) {
-            return true;
-        }
-        String comp = frontTask.topComponent;
-        if (comp.startsWith(pkg + "/")) return true;
-        String s = comp.toLowerCase(Locale.US);
-        int slash = s.indexOf('/');
-        String frontPkg = slash > 0 ? s.substring(0, slash) : s;
-        return frontPkg.equals("com.miui.home")
-                || frontPkg.equals("com.mi.android.globallauncher")
-                || frontPkg.equals("com.miui.miuilite")
-                || frontPkg.equals("com.android.launcher")
-                || frontPkg.equals("com.android.launcher3")
-                || frontPkg.equals("com.google.android.apps.nexuslauncher")
-                || frontPkg.contains("launcher");
     }
 
     private static TaskInfo findTask(Object atm, Method getRoots, String pkg, String activityShort) throws Exception {
@@ -698,20 +763,42 @@ public final class RearShellHelper {
     }
 
     private static String runCmd(String... cmd) {
-        StringBuilder sb = new StringBuilder();
+        Process process = null;
+        InputStream input = null;
         try {
-            Process p = new ProcessBuilder(cmd).redirectErrorStream(true).start();
-            try (BufferedReader br = new BufferedReader(new InputStreamReader(p.getInputStream()))) {
-                String line;
-                while ((line = br.readLine()) != null) {
-                    sb.append(line).append('\n');
-                }
-            }
-            p.waitFor();
+            long deadline = SystemClock.elapsedRealtime() + 5000L;
+            process = new ProcessBuilder(cmd).redirectErrorStream(true).start();
+            process.getOutputStream().close();
+            input = process.getInputStream();
+            InputStream pipe = input;
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            Thread reader = new Thread(() -> {
+                try {
+                    byte[] buffer = new byte[8192];
+                    for (int n; (n = pipe.read(buffer)) != -1;) {
+                        output.write(buffer, 0, Math.min(n, 256 * 1024 - output.size()));
+                    }
+                } catch (Exception ignored) {}
+            }, "RearHelperOutput");
+            reader.setDaemon(true);
+            reader.start();
+            long remaining = Math.max(0L, deadline - SystemClock.elapsedRealtime());
+            if (!process.waitFor(remaining, TimeUnit.MILLISECONDS)) return "ERR:command timeout";
+            remaining = deadline - SystemClock.elapsedRealtime();
+            if (remaining > 0L) reader.join(remaining);
+            if (reader.isAlive()) return "ERR:command output timeout";
+            return new String(output.toByteArray(), StandardCharsets.UTF_8).trim();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return "ERR:command interrupted";
         } catch (Throwable t) {
-            sb.append("ERR:").append(t.getMessage());
+            return "ERR:" + t.getMessage();
+        } finally {
+            if (process != null && process.isAlive()) process.destroyForcibly();
+            if (input != null) {
+                try { input.close(); } catch (Exception ignored) {}
+            }
         }
-        return sb.toString().trim();
     }
 
     private static String oneLine(String s) {
