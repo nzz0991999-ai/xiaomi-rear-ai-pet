@@ -65,6 +65,20 @@ def _extract_turn_id(payload: dict) -> str:
     return ""
 
 
+def _is_cursor_replaying_claude_hook(provider: str, payload: dict) -> bool:
+    """Cursor also runs ~/.claude/settings.json and passes its own payload.
+
+    That payload includes cursor_version. The same action is already reported by
+    the Cursor hook, so dropping this copy keeps a Cursor-only session from being
+    labeled Claude. Real Claude Code payloads do not carry cursor_version.
+    """
+    if provider.lower() != "claude":
+        return False
+    if str(payload.get("cursor_version") or "").strip():
+        return True
+    return bool(str(payload.get("composer_mode") or "").strip())
+
+
 def map_event(provider: str, event: str, payload: dict):
     """Map (provider, event) -> (state, is_completion) or None to ignore."""
     p = provider.lower()
@@ -216,6 +230,9 @@ def main() -> None:
     payload = _read_stdin_json()
 
     try:
+        if _is_cursor_replaying_claude_hook(provider, payload):
+            _emit_required_stdout(provider, event)
+            return
         mapped = map_event(provider, event, payload)
         if mapped is not None:
             state, is_completion = mapped
