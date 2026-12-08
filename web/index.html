@@ -1535,9 +1535,21 @@
         }
       };
 
+      // Rear screen keeps a left camera cutout. A tablet's shorter side is at least 600 CSS px.
+      function isTabletLayout() {
+        return !isPreview && Math.min(window.innerWidth, window.innerHeight) >= 600;
+      }
+
+      function layoutSafeLeft() {
+        if (!isTabletLayout()) return cfg.safeLeft;
+        const custom = Number(cfg.tabletSafeLeft);
+        return Number.isFinite(custom) ? custom : 0;
+      }
+
       function applyConfig() {
-        stage.style.left = `${cfg.safeLeft}%`;
-        document.documentElement.style.setProperty("--safe-left", `${cfg.safeLeft}%`);
+        const safeLeft = layoutSafeLeft();
+        stage.style.left = `${safeLeft}%`;
+        document.documentElement.style.setProperty("--safe-left", `${safeLeft}%`);
         document.documentElement.style.setProperty("--brightness", String(cfg.brightness));
         cameraOverlay.classList.toggle("hidden-cutout", !cfg.showCutout);
 
@@ -1555,8 +1567,8 @@
         }
 
         // Sync mobile modal UI
-        document.getElementById("mobSafeLeft").value = cfg.safeLeft;
-        document.getElementById("mobSafeVal").textContent = `${cfg.safeLeft}%`;
+        document.getElementById("mobSafeLeft").value = safeLeft;
+        document.getElementById("mobSafeVal").textContent = `${safeLeft}%`;
         document.getElementById("mobEyeScale").value = cfg.eyeScale;
         document.getElementById("mobScaleVal").textContent = cfg.eyeScale.toFixed(2);
         document.getElementById("mobBright").value = cfg.brightness;
@@ -1852,7 +1864,7 @@
         canvas.height = Math.round(ch * dpr);
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       }
-      window.addEventListener("resize", resizeCanvas);
+      window.addEventListener("resize", () => applyConfig());
 
       // Fixed-substep 2nd-order damped spring (100% stable at any adaptive FPS from 5 FPS to 120 FPS)
       function makeSpring(val = 0, stiffness = 170, damping = 16) {
@@ -3224,7 +3236,9 @@
       });
 
       document.getElementById("mobSafeLeft").addEventListener("input", (e) => {
-        cfg.safeLeft = Number(e.target.value);
+        const value = Number(e.target.value);
+        if (isTabletLayout()) cfg.tabletSafeLeft = value;
+        else cfg.safeLeft = value;
         saveCfg();
         applyConfig();
       });
